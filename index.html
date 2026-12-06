@@ -299,7 +299,7 @@ body.out main{gap:56px;padding-top:28px;padding-bottom:56px}
    CONFIGURACIÓN DEL SERVICIO (cambiá acá prueba y planes)
    ========================================================= */
 var TRIAL_MESES = 2;
-var CONTACTO_WHATSAPP = '';   // ej: '3415551234' → si no hay link de Mercado Pago, el botón abre WhatsApp
+var CONTACTO_WHATSAPP = '5493415628884';   // ej: '3415551234' → si no hay link de Mercado Pago, el botón abre WhatsApp
 var PERIODOS = [
   {id:'mensual',   nombre:'Mensual',    meses:1,  desc:0,  corto:'por mes'},
   {id:'trimestral',nombre:'Trimestral', meses:3,  desc:10, corto:'por trimestre'},
@@ -307,10 +307,10 @@ var PERIODOS = [
 ];
 // precio = precio mensual × meses − descuento del período. Links de Mercado Pago por período (opcional).
 var PLANES = [
-  {id:'esencial', nombre:'Esencial (App)', icono:'📱', mensual:15600, usuarios:1, mp:{mensual:'',trimestral:'',anual:''},
+  {id:'esencial', nombre:'Esencial (App)', icono:'📱', mensual:15600, usuarios:1, mp:{mensual:'https://mpago.la/2mtZNGc',trimestral:'https://mpago.la/1oKLyvG',anual:'https://mpago.la/11h5KgS'},
    items:['Soporte especializado','Registro de ventas','Registro de gastos','Gestión de clientes','Agenda de seguimientos','Control de ventas a cobrar','Uso desde el celular'],
    no:['No incluye estadísticas por período y vendedor','No incluye descarga de reportes en Excel','No incluye uso desde la computadora','Un solo usuario (sin vendedores)']},
-  {id:'pro',      nombre:'Pro (App + Web)', icono:'💻', mensual:31200, usuarios:5, best:true, cinta:'Recomendado para emprendedores', mp:{mensual:'',trimestral:'',anual:''},
+  {id:'pro',      nombre:'Pro (App + Web)', icono:'💻', mensual:31200, usuarios:5, best:true, cinta:'Recomendado para emprendedores', mp:{mensual:'https://mpago.la/2DKuDQx',trimestral:'https://mpago.la/1js9T5a',anual:'https://mpago.la/16baBBk'},
    items:['Soporte especializado','Registro de ventas','Registro de gastos','Gestión de clientes','Agenda de seguimientos','Control de ventas a cobrar','Uso desde el celular','Estadísticas por período y vendedor','Descarga de reportes en Excel','Uso desde la computadora','Hasta 5 usuarios (vos y tus vendedores)']}
 ];
 function precio(p,per){return Math.round(p.mensual*per.meses*(1-per.desc/100))}
