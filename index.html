@@ -447,13 +447,76 @@ function abrirSoporte(user){
 function entrarSoporte(cid){var x=(SOPLIST||[]).find(function(c){return c.id===cid});if(!x)return;var d=Object.assign({},x);delete d.id;S.view='inicio';
   iniciarCartera(cid,FS.collection('carteras').doc(cid),d,{rol:'dueno',nombre:'Soporte VentiunGo',usuario:'ventiungo',activo:true,comision:0,uid:AUID,soporte:true});toast('Entraste a '+(x.negocio||'la cuenta')+' como soporte')}
 function salirCartera(){stopSubs();ACC=null;ME=null;D=emptyD();SNAP={};VENDS={};closeModal();abrirSoporte(FA.currentUser||{uid:AUID})}
+/* ===== Planes compartidos con todas las apps de VentiunGo (config/planes) y panel de soporte ===== */
+var PMAP={mensual:'mes',trimestral:'tri',anual:'anio'},PCFG=null;
+function aplicarCfgPlanes(c){
+  if(!c)return;PCFG=c;
+  PLANES.forEach(function(p){var b=c.planes&&c.planes[p.id]&&Number(c.planes[p.id].base);if(b>0)p.mensual=b;p.mp=p.mp||{};
+    PERIODOS.forEach(function(per){var l=c.links&&c.links[p.id+'_'+PMAP[per.id]];if(l)p.mp[per.id]=l})});
+  PERIODOS.forEach(function(per){var d=c.periodos&&c.periodos[PMAP[per.id]];if(d&&d.desc!=null&&!isNaN(Number(d.desc)))per.desc=Number(d.desc)});
+  if(c.whatsapp)CONTACTO_WHATSAPP=String(c.whatsapp);
+}
+function cargarCfgPlanes(){if(!FS)return Promise.resolve(null);return FS.collection('config').doc('planes').get().then(function(d){if(d.exists){aplicarCfgPlanes(d.data());if(!$('#modalRoot .modal'))render()}return PCFG},function(){return null})}
+function sopEst(c){return c.plan&&c.plan.hasta?(c.plan.hasta>=hoy()?'Plan '+((PLANES.find(function(p){return p.id===c.plan.id})||{}).nombre||'')+' pago hasta el '+fmtD(c.plan.hasta):'Plan vencido el '+fmtD(c.plan.hasta)):'Prueba desde el '+(c.trialStart?fmtD(c.trialStart):'—')}
+function sopGuardar(cid,upd,msg){
+  FS.collection('carteras').doc(cid).update(upd).then(function(){var x=(SOPLIST||[]).find(function(c){return c.id===cid});if(x){Object.keys(upd).forEach(function(k){if(k!=='pagos')x[k]=upd[k]})}closeModal();render();toast(msg)},
+    function(e){var er=$('#merr');if(er)er.textContent=/permission/.test((e&&e.code)||'')?'Esta cuenta no tiene permiso de soporte.':'No se pudo guardar. Revisá la conexión.'})
+}
+function mSopSub(cid){
+  var c=(SOPLIST||[]).find(function(x){return x.id===cid});if(!c)return;
+  var h=hoy(),ini=c.trialStart||h,fin=addDays(addMonths(ini,TRIAL_MESES),-1),pl=c.plan||null;
+  var kv=function(a,b){return '<div class="row" style="justify-content:space-between;gap:10px"><span class="muted">'+a+'</span><b style="text-align:right">'+b+'</b></div>'};
+  openModal('💳 Suscripción · '+(c.negocio||'(sin nombre)'),
+    '<div class="card stack" style="gap:6px">'+kv('Estado',esc(sopEst(c)))+kv('Empezó la prueba',c.trialStart?fmtD(c.trialStart):'—')+kv('Fin de la prueba',fmtD(fin))+
+      (pl&&pl.hasta?kv('Plan',esc(((PLANES.find(function(p){return p.id===pl.id})||{}).nombre||pl.id)+' '+(((PERIODOS.find(function(p){return p.id===pl.per})||{}).nombre)||'').toLowerCase()))+kv('Pagó hasta',fmtD(pl.hasta)):'')+'</div>'+
+    '<div class="field"><label class="lbl" for="ss-plan">Registrar pago del plan</label><select class="inp" id="ss-plan">'+PLANES.map(function(p){return '<option value="'+p.id+'"'+((pl&&pl.id===p.id)||(!pl&&p.best)?' selected':'')+'>'+esc(p.nombre)+'</option>'}).join('')+'</select></div>'+
+    '<div class="qa" style="flex-wrap:wrap">'+PERIODOS.map(function(p){return '<button type="button" class="btn primary" data-sspay="'+p.id+'">'+p.nombre+'</button>'}).join('')+'</div>'+
+    '<p class="help">Se suma desde el vencimiento actual (o desde hoy si ya venció).</p>'+
+    '<div class="qa" style="flex-wrap:wrap"><button type="button" class="btn" data-sstrial>+15 días de prueba</button>'+(pl?'<button type="button" class="btn danger" data-ssunpay>Quitar pago</button>':'')+'</div>'+
+    ((c.pagos||[]).length?'<div class="card stack" style="gap:4px"><b>Últimos pagos registrados</b>'+(c.pagos||[]).slice(-6).reverse().map(function(x){return '<div class="muted" style="font-size:13px">'+fmtD(x.fecha)+' · '+esc(x.plan)+' · hasta el '+fmtD(x.hasta)+'</div>'}).join('')+'</div>':''),
+    function(){return ' '},{noSubmit:true,noFocus:true,after:function(f){
+      f.querySelectorAll('[data-sspay]').forEach(function(b){b.onclick=function(){
+        var p=PLANES.find(function(x){return x.id===$('#ss-plan').value}),per=PERIODOS.find(function(x){return x.id===b.dataset.sspay});
+        var base=pl&&pl.hasta&&pl.hasta>=h?addDays(pl.hasta,1):(fin>=h?addDays(fin,1):h),hasta=addDays(addMonths(base,per.meses),-1);
+        if(!confirm('¿Registrar pago del plan '+p.nombre+' '+per.nombre.toLowerCase()+'? Queda activo hasta el '+fmtD(hasta)+'.'))return;
+        sopGuardar(cid,{plan:{id:p.id,per:per.id,hasta:hasta,desde:h},pagos:firebase.firestore.FieldValue.arrayUnion({fecha:h,plan:p.id+' '+per.nombre.toLowerCase(),hasta:hasta,t:Date.now()})},'Listo: activo hasta el '+fmtD(hasta)+'.');
+      }});
+      $('[data-sstrial]',f).onclick=function(){var ns=addDays(c.trialStart||h,15);sopGuardar(cid,{trialStart:ns},'Listo: la prueba termina el '+fmtD(addDays(addMonths(ns,TRIAL_MESES),-1))+'.')};
+      var u=$('[data-ssunpay]',f);if(u)u.onclick=function(){if(confirm('¿Quitar el pago? La cuenta vuelve al estado de la prueba (o vencida).'))sopGuardar(cid,{plan:null},'Pago quitado.')};
+    }});
+}
+function mPrecios(){
+  openModal('Precios y links de pago','<p class="muted">Cargando…</p>',function(){return ' '},{noSubmit:true});
+  cargarCfgPlanes().then(function(c){
+    c=c||{};var lk=c.links||{},num=function(n,v,ex){return '<input class="inp" type="number" min="0" '+(ex||'')+' id="'+n+'" value="'+esc(v)+'" style="max-width:140px">'};
+    openModal('Precios y links de pago',
+      '<p class="muted" style="font-size:14px">Son los mismos para <b>todas las apps de VentiunGo</b> (Turnos, Socio Café, RedPro, Tienda, Heladería, Cartera y Vendedores).</p>'+
+      '<b>Precio mensual de cada plan</b>'+PLANES.map(function(p){return '<div class="row" style="gap:10px"><span class="grow">'+esc(p.nombre)+'</span>$ '+num('pp-'+p.id,p.mensual,'step="100"')+'</div>'}).join('')+
+      '<b>Descuento por período</b>'+PERIODOS.filter(function(p){return p.id!=='mensual'}).map(function(p){return '<div class="row" style="gap:10px"><span class="grow">'+p.nombre+'</span>'+num('pd-'+p.id,p.desc,'max="90" step="1"')+' %</div>'}).join('')+
+      '<b>Links de pago de Mercado Pago</b><p class="help">En Mercado Pago: Cobrar → Link de pago. Uno por plan y período, con el total a cobrar.</p>'+
+      PLANES.map(function(p){return PERIODOS.map(function(per){var k=p.id+'_'+PMAP[per.id];return '<div class="field"><label class="lbl" for="pl-'+k+'">'+esc(p.nombre)+' · '+per.nombre+' ('+money(precio(p,per))+')</label><input class="inp" type="url" id="pl-'+k+'" placeholder="https://mpago.la/..." value="'+esc(lk[k]||'')+'"></div>'}).join('')}).join('')+
+      '<div class="field"><label class="lbl" for="pw">WhatsApp de VentiunGo</label><input class="inp" id="pw" type="tel" value="'+esc(c.whatsapp||CONTACTO_WHATSAPP||'')+'"></div>',
+      function(f){
+        var planes={},periodos={mes:{desc:0}},links={},bad='';
+        PLANES.forEach(function(p){var v=Math.round(Number($('#pp-'+p.id).value));if(!(v>0))bad='Revisá los precios.';planes[p.id]={base:v};
+          PERIODOS.forEach(function(per){var k=p.id+'_'+PMAP[per.id],v2=$('#pl-'+k).value.trim();if(v2&&!/^https:\/\/\S+$/.test(v2))bad='Los links tienen que empezar con https://';links[k]=v2})});
+        PERIODOS.forEach(function(per){if(per.id==='mensual')return;var v=Number($('#pd-'+per.id).value);if(!(v>=0&&v<=90))bad='El descuento va de 0 a 90 %.';periodos[PMAP[per.id]]={desc:v}});
+        var w=$('#pw').value.replace(/\D/g,'');if(w.length<10)bad='Revisá el WhatsApp.';
+        if(bad)return bad;
+        var data={moneda:(c.moneda||'ARS'),planes:planes,periodos:periodos,links:links,whatsapp:w,updatedAt:Date.now()};
+        FS.collection('config').doc('planes').set(data,{merge:true}).then(function(){aplicarCfgPlanes(Object.assign({},c,data));render();toast('Precios y links guardados para todas las apps')},
+          function(e){toast(/permission/.test((e&&e.code)||'')?'Esta cuenta no tiene permiso de soporte.':'No se pudo guardar. Revisá la conexión.')});
+      },{noFocus:true});
+  });
+}
 function vSoporte(){
   var q=(S.sq||'').toLowerCase(),l=(SOPLIST||[]).filter(function(c){return !q||String(c.negocio||'').toLowerCase().indexOf(q)>=0});
   var est=function(c){return c.plan&&c.plan.hasta?(c.plan.hasta>=hoy()?'Plan pago hasta el '+fmtD(c.plan.hasta):'Plan vencido el '+fmtD(c.plan.hasta)):'Prueba desde el '+(c.trialStart?fmtD(c.trialStart):'—')};
   return '<div class="head"><div><span class="eyebrow">🛠️ Soporte VentiunGo</span><h1>Cuentas</h1><p class="muted">'+(SOPLIST?SOPLIST.length:0)+' cuentas de Cartera de clientes. Entrá a una para verla y ayudar como si fueras el dueño.</p></div></div>'+
       '<div class="card stack"><input class="inp" id="sq" placeholder="Buscar negocio…" value="'+esc(S.sq||'')+'" autocomplete="off"><ul class="list">'+
-   (l.length?l.map(function(c){return '<li class="row"><div class="grow"><div class="t">'+esc(c.negocio||'(sin nombre)')+'</div><div class="s">Creada el '+(c.creado?fmtD(c.creado):'—')+' · '+esc(est(c))+'</div></div><button class="btn sm primary" data-sopcid="'+c.id+'">Entrar</button></li>'}).join(''):'<li class="empty">No hay cuentas.</li>')+'</ul></div>'+
+   (l.length?l.map(function(c){return '<li class="row"><div class="grow"><div class="t">'+esc(c.negocio||'(sin nombre)')+'</div><div class="s">Creada el '+(c.creado?fmtD(c.creado):'—')+' · '+esc(est(c))+'</div></div><span class="qa"><button class="btn sm" data-sopsub="'+c.id+'">💳 Suscripción</button><button class="btn sm primary" data-sopcid="'+c.id+'">Entrar</button></span></li>'}).join(''):'<li class="empty">No hay cuentas.</li>')+'</ul></div>'+
    '<div class="card stack"><h3>¿No encontrás una cuenta?</h3><p class="muted" style="font-size:14px">Las cuentas creadas antes de la nube están solo en el celular del cliente y aparecen acá cuando entra por primera vez. Si se olvidó la contraseña, generale un código: lo escribe en <b>Ingresar → ¿Olvidaste tu contraseña?</b></p><div><button class="btn" data-spcode="1">🔑 Generar código de recuperación</button></div></div>'+
+   '<div class="card stack"><h3>Precios y links de pago</h3><p class="muted" style="font-size:14px">Precios, descuentos y links de Mercado Pago de los planes. Son los mismos para todas las apps de VentiunGo.</p><div><button class="btn primary" data-sopprecios="1">💲 Precios y links de pago</button></div></div>'+
    '<div><button class="btn danger" data-salirsop="1">Cerrar sesión de soporte</button></div>';
 }
 
@@ -597,6 +660,7 @@ function boot(){
   if(lsGet('ses'))S.cargando=true;
   render();
   if(!fbInit()){S.cargando=false;S.sinNube=true;render();return}
+  cargarCfgPlanes();
   FA.onAuthStateChanged(function(user){
     if(REG)return;
     if(user){if(esSop(user)){if(!S.soporte)abrirSoporte(user)}else if(!ACC||AUID!==user.uid)abrirSesion(user)}
@@ -885,7 +949,7 @@ function planesSection(){
       return '<div class="card pcard plan'+(p.best?' best':'')+'">'+(p.cinta?'<div class="pcinta">'+esc(p.cinta)+'</div>':'')+'<h2 class="pname">'+p.icono+' '+esc(p.nombre)+'</h2>'+
         '<div class="center">'+(per.desc?'<div class="pold">'+money(p.mensual)+' /mes</div>':'')+'<div class="price num">'+money(mes)+' <small>/mes</small></div><span class="muted" style="font-size:13px">'+(per.meses>1?'Total a pagar '+per.corto+': '+money(pr):'Se cobra mes a mes')+'</span></div>'+
         '<ul class="checks">'+p.items.map(function(i){return '<li>'+esc(i)+'</li>'}).join('')+(p.no||[]).map(function(i){return '<li class="no">'+esc(i)+'</li>'}).join('')+'</ul>'+payBtn(p,per)+'</div>'}).join('')+'</div>'+
-    (ACC?'<div class="card stack"><h3>¿Ya pagaste?</h3><p class="muted" style="font-size:14px">Escribí el código de activación que te enviamos.</p><form id="f-cod" style="display:flex;gap:8px" novalidate><input class="inp" id="codigo" placeholder="VG-XXXXX-XXXX" autocapitalize="characters" autocomplete="off" style="text-transform:uppercase;letter-spacing:.06em"><button class="btn primary" type="submit">Activar</button></form><p class="ferr" id="cod-err"></p></div>':'')+
+    (ACC?'<div class="card stack"><h3>¿Ya pagaste?</h3><p class="muted" style="font-size:14px">Escribí el código de activación que te enviamos.</p><form id="f-cod" style="display:flex;gap:8px" novalidate><input class="inp" id="codigo" placeholder="VG-XXXXX-XXXX" autocapitalize="characters" autocomplete="off" style="text-transform:uppercase;letter-spacing:.06em"><button class="btn primary" type="submit">Activar</button></form><p class="ferr" id="cod-err"></p>'+(CONTACTO_WHATSAPP?'<p class="muted" style="font-size:14px">¿Pagaste con el link y todavía no tenés el código? Avisanos y activamos tu cuenta.</p><a class="btn" target="_blank" rel="noopener" href="'+waLink(CONTACTO_WHATSAPP,'Hola VentiunGo, ya pagué la suscripción de Cartera de clientes para '+(ACC.negocio||'mi negocio')+'. Usuario: '+(USER||'')+'.')+'">'+IC.wa+'Ya pagué, avisar por WhatsApp</a>':'')+'</div>':'')+
   '</div>':'';
   return '<section class="stack pub-sec" id="planes" style="gap:18px"><div class="center stack" style="gap:8px"><span class="eyebrow acc">Planes</span><h2 class="h-xl">'+TRIAL_MESES+' meses gratis,<br>después elegís tu plan</h2>'+
     '<p class="muted lead">Los mismos planes de todas las apps de VentiunGo: Esencial y Pro, por mes, por trimestre o por año.</p></div>'+
@@ -1418,7 +1482,7 @@ function toast(m){var t=$('#toast');t.innerHTML='<div>'+esc(m)+'</div>';clearTim
 document.addEventListener('click',function(e){
   var t=e.target;
   if(t.closest('[data-close]')||(t.hasAttribute&&t.hasAttribute('data-closebg'))){closeModal();return}
-  var b=t.closest('[data-nav],[data-act],[data-cli],[data-ctab],[data-fe],[data-fc],[data-filtro],[data-mes],[data-cajatab],[data-hecho],[data-editventa],[data-editgasto],[data-editopp],[data-editnota],[data-starnota],[data-nimp],[data-delinter],[data-per],[data-elegir],[data-fv],[data-ep],[data-ev],[data-vedit],[data-vshare],[data-sopcid],[data-salirsop],[data-cambiar],[data-olvide],[data-ncdueno],[data-spcode]');
+  var b=t.closest('[data-nav],[data-act],[data-cli],[data-ctab],[data-fe],[data-fc],[data-filtro],[data-mes],[data-cajatab],[data-hecho],[data-editventa],[data-editgasto],[data-editopp],[data-editnota],[data-starnota],[data-nimp],[data-delinter],[data-per],[data-elegir],[data-fv],[data-ep],[data-ev],[data-vedit],[data-vshare],[data-sopcid],[data-salirsop],[data-sopsub],[data-sopprecios],[data-cambiar],[data-olvide],[data-ncdueno],[data-spcode]');
   if(!b||b.closest('#modalRoot'))return;
   var d=b.dataset;
   if(d.nav){S.view=d.nav;S.err='';if(!ACC&&d.nav==='landing')S.precios=false;render();window.scrollTo(0,0);if(d.nav==='registro'||d.nav==='login'){var fi=$(d.nav==='login'?'#l-user':'#r-neg');if(fi&&window.innerWidth>=720)fi.focus()}return}
@@ -1430,6 +1494,8 @@ document.addEventListener('click',function(e){
   if(d.vshare){var vv=VENDS[d.vshare];if(vv)mCompartir(vv);return}
   if(d.sopcid){entrarSoporte(d.sopcid);return}
   if(d.salirsop){logout();return}
+  if(d.sopsub){mSopSub(d.sopsub);return}
+  if(d.sopprecios){mPrecios();return}
   if(d.cambiar){salirCartera();return}
   if(d.ncdueno){var du=lista().find(function(v){return v.rol==='dueno'});if(du)mNuevaClave(du.uid);else toast('No encontré al dueño de esta cuenta.');return}
   if(d.olvide){olvide();return}
